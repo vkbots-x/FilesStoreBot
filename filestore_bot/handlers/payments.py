@@ -34,7 +34,7 @@ def register_payment_handlers(
         )
 
     @app.on_pre_checkout_query()
-    async def pre_checkout_handler(query) -> None:
+    async def pre_checkout_handler(client: Client, query) -> None:
         parts = query.invoice_payload.split(":")
         pack = await subscriptions.get_pack(parts[1]) if len(parts) == 3 else None
         valid = bool(
