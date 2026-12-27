@@ -290,6 +290,28 @@ class SubscriptionService:
     async def clear_upi_pending(self, user_id: int) -> None:
         await self._payments.delete_one({"_id": f"upi:{user_id}"})
 
+    async def save_famgateway_pending(self, user_id: int, pack_id: str, order_id: str, amount: float) -> None:
+        await self._payments.update_one(
+            {"_id": f"fmg:{order_id}"},
+            {"$set": {"user_id": user_id, "kind": "famgateway_upi", "status": "pending",
+                      "pack_id": pack_id, "order_id": order_id, "amount": amount}},
+            upsert=True,
+        )
+
+    async def get_famgateway_pending(self, order_id: str) -> dict | None:
+        return await self._payments.find_one(
+            {"_id": f"fmg:{order_id}", "kind": "famgateway_upi", "status": "pending"}
+        )
+
+    async def clear_famgateway_pending(self, order_id: str) -> None:
+        await self._payments.delete_one({"_id": f"fmg:{order_id}"})
+
+    async def set_famgateway_message(self, order_id: str, chat_id: int, message_id: int) -> None:
+        await self._payments.update_one(
+            {"_id": f"fmg:{order_id}"},
+            {"$set": {"chat_id": chat_id, "message_id": message_id}},
+        )
+
     async def cancel(self, user_id: int) -> bool:
         result = await self._subscriptions.update_one(
             {"_id": user_id, "subscription_until": {"$exists": True}},

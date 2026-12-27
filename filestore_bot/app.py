@@ -5,9 +5,11 @@ from pyrogram import Client
 from .config import Settings
 from .database import create_database
 from .handlers.admin import register_admin_handlers
+from .handlers.famgateway import register_famgateway_handlers
 from .handlers.payments import register_payment_handlers
 from .handlers.user import register_user_handlers
 from .services.files import FileService
+from .services.famgateway import FamGatewayService
 from .services.force_subscriptions import ForceSubscriptionService
 from .services.links import LinkService
 from .services.subscriptions import SubscriptionService
@@ -36,7 +38,9 @@ def create_app_with_services(settings: Settings) -> tuple[Client, Client, Subscr
     subscriptions = SubscriptionService(database, settings)
     shortener = ShortenerService(database, settings)
     force_subscriptions = ForceSubscriptionService(database)
+    famgateway = FamGatewayService(settings)
     register_user_handlers(app, settings, users, links, files, subscriptions, force_subscriptions, shortener)
+    fmg_poll_task = register_famgateway_handlers(app, settings, subscriptions, famgateway)
     register_admin_handlers(app, settings, links, files, BatchState(), subscriptions, force_subscriptions, shortener)
     payment_app = Client(
         "filestore-payment",
@@ -47,4 +51,5 @@ def create_app_with_services(settings: Settings) -> tuple[Client, Client, Subscr
         in_memory=True,
     )
     register_payment_handlers(payment_app, settings, subscriptions)
+    app._fmg_poll_task = fmg_poll_task
     return app, payment_app, subscriptions

@@ -21,7 +21,7 @@ filestore_bot/
 ## Environment variables
 
 `API_ID`, `API_HASH`, `BOT_TOKEN`, `BOT_USERNAME`, `PAYMENT_BOT_TOKEN`,
-`PAYMENT_BOT_USERNAME`, `DB_CHANNEL`, and `ADMINS` are required. The main bot
+`PAYMENT_BOT_USERNAME`, `DB_CHANNEL`, `ADMINS`, and `FAMGATEWAY_API_KEY` are required. The main bot
 and payment bot run together in the same process and deployment; they only
 need separate tokens. Create the payment bot with BotFather and set its
 username without the `@` sign.
@@ -58,8 +58,8 @@ on Render:
 FREE_FILES=3
 SUBSCRIPTION_STARS=100
 SUBSCRIPTION_DAYS=30
-UPI_ID=your-upi-id@bank
 UPI_AMOUNT=99
+FAMGATEWAY_API_KEY=your-famgateway-api-key
 ```
 
 When a user chooses Stars, the main bot opens the payment bot through a deep
@@ -68,10 +68,10 @@ subscription to the same MongoDB database. After payment, the user taps the
 button back to the main bot. Both clients are started and stopped by the same
 `main.py` process.
 
-Telegram Stars activate automatically after successful payment. UPI payments
-are manual: the user selects a pack and UPI account, sends `/upi PACK_ID
-UPI_ACCOUNT_ID UTR_NUMBER`, an admin verifies the payment, then runs
-`/approve USER_ID`.
+Telegram Stars and FamGateway UPI payments activate automatically. For UPI,
+the bot creates a FamGateway order, sends its QR/web checkout, polls every
+three seconds, removes the QR after payment, and activates the plan after
+FamGateway reports a paid status. Keep the API key secret.
 
 Admins can manage payment options and subscription enforcement from the bot:
 
@@ -108,3 +108,4 @@ python main.py
 Admins can send media directly to the bot to store it, or use `/batch` and
 forward the first and last messages from the storage channel to create a range
 link. Users open the generated `/start` link to receive the files.
+

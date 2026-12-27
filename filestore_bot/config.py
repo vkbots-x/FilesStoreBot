@@ -36,6 +36,7 @@ class Settings:
     subscription_days: int
     upi_id: str
     upi_amount: str
+    fmg_api_key: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -59,6 +60,7 @@ class Settings:
             subscription_days=int(os.environ.get("SUBSCRIPTION_DAYS", "30")),
             upi_id=os.environ.get("UPI_ID", "").strip(),
             upi_amount=os.environ.get("UPI_AMOUNT", "99").strip(),
+            fmg_api_key=os.environ.get("FAMGATEWAY_API_KEY", "").strip(),
         )
 
     def validate(self) -> None:
@@ -89,3 +91,5 @@ class Settings:
             raise ValueError("SUBSCRIPTION_STARS must be greater than zero")
         if self.subscription_days <= 0:
             raise ValueError("SUBSCRIPTION_DAYS must be greater than zero")
+        if not self.fmg_api_key:
+            raise ValueError("FAMGATEWAY_API_KEY is required for UPI payments")

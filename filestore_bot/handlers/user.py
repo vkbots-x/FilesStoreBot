@@ -169,30 +169,19 @@ def register_user_handlers(
             f"{pack['name']}\n"
             f"{pack['days']} days  •  {pack['stars']} Stars\n\n"
             "Choose a payment method:",
-            reply_markup=_method_keyboard(pack, await subscriptions.list_upi_accounts()),
+            reply_markup=_method_keyboard(pack),
         )
 
-    @app.on_callback_query(filters.regex(r"^pay:([a-z0-9_-]+):(stars|upi)$"))
+    @app.on_callback_query(filters.regex(r"^pay:([a-z0-9_-]+):stars$"))
     async def payment_option_handler(client: Client, query) -> None:
         if query.from_user.id not in settings.admins and not await force_subscriptions.is_allowed(client, query.from_user.id):
             await query.answer("Join/request all required chats first.", show_alert=True)
             return
-        pack_id, option = query.matches[0].groups()
+        pack_id = query.matches[0].group(1)
         pack = await subscriptions.get_pack(pack_id)
         await query.answer()
         if not pack:
             await query.message.reply("That subscription pack is no longer available. Please try again.")
-            return
-        if option == "upi":
-            accounts = await subscriptions.list_upi_accounts()
-            if not accounts:
-                await query.message.reply("UPI payments are not configured yet.")
-                return
-            await query.message.reply(
-                f"{pack['name']}  •  Rs {pack['upi_amount']}\n\n"
-                "Choose a UPI account:",
-                reply_markup=_upi_keyboard(pack_id, accounts),
-            )
             return
         await query.message.reply(
             "Tap the button below to open the secure payment page. After payment, return here to download your files.",
@@ -204,75 +193,6 @@ def register_user_handlers(
             ),
         )
 
-    @app.on_callback_query(filters.regex(r"^upi:([a-z0-9_-]+):([a-z0-9_-]+)$"))
-    async def upi_account_handler(_client: Client, query) -> None:
-        if query.from_user.id not in settings.admins and not await force_subscriptions.is_allowed(_client, query.from_user.id):
-            await query.answer("Join/request all required chats first.", show_alert=True)
-            return
-        pack_id, account_id = query.matches[0].groups()
-        pack = await subscriptions.get_pack(pack_id)
-        account = await subscriptions.get_upi_account(account_id)
-        await query.answer()
-        if not pack or not account:
-            await query.message.reply("That pack or UPI account is no longer available. Please try again.")
-            return
-        await query.message.reply(
-            f"UPI payment\n\n"
-            f"Amount: Rs {pack['upi_amount']}\n"
-            f"Account: {account['label']}\n"
-            f"UPI ID: `{account['upi_id']}`\n\n"
-            "After completing the transfer, submit your UTR using:\n"
-            f"`/upi {pack_id} {account_id} YOUR_UTR_NUMBER`\n\n"
-            "Your subscription will activate after admin verification.",
-            reply_markup=InlineKeyboardMarkup(
-                [[InlineKeyboardButton("Choose another UPI account", callback_data=f"upichoose:{pack_id}")]]
-            ),
-        )
-
-    @app.on_callback_query(filters.regex(r"^upichoose:([a-z0-9_-]+)$"))
-    async def choose_upi_handler(_client: Client, query) -> None:
-        if query.from_user.id not in settings.admins and not await force_subscriptions.is_allowed(_client, query.from_user.id):
-            await query.answer("Join/request all required chats first.", show_alert=True)
-            return
-        pack_id = query.matches[0].group(1)
-        pack = await subscriptions.get_pack(pack_id)
-        await query.answer()
-        if not pack:
-            await query.message.reply("That subscription pack is no longer available. Please try again.")
-            return
-        await query.message.reply(
-            f"{pack['name']}  •  Rs {pack['upi_amount']}\n\nChoose another UPI account:",
-            reply_markup=_upi_keyboard(pack_id, await subscriptions.list_upi_accounts()),
-        )
-
-    @app.on_message(filters.command("upi") & filters.private)
-    async def upi_reference_handler(client: Client, message) -> None:
-        if not await require_force_subscription(client, message):
-            return
-        if len(message.command) < 4:
-            await message.reply("Usage: `/upi PACK_ID UPI_ACCOUNT_ID UTR_NUMBER`")
-            return
-        pack_id, account_id, utr = [part.strip() for part in message.command[1:4]]
-        pack = await subscriptions.get_pack(pack_id)
-        account = await subscriptions.get_upi_account(account_id)
-        if not pack or not account or not utr:
-            await message.reply("Invalid pack, UPI account, or UTR. Open the payment menu again.")
-            return
-        await subscriptions.save_upi_pending(message.from_user.id, pack_id, account_id, utr)
-        for admin_id in settings.admins:
-            await client.send_message(
-                admin_id,
-                f"UPI payment proof received\nUser: `{message.from_user.id}`\n"
-                f"Pack: `{pack_id}`\nAccount: `{account_id}`\nUTR: `{utr}`\n\n"
-                f"Verify the payment and use `/approve {message.from_user.id}`.",
-                reply_markup=InlineKeyboardMarkup(
-                    [[
-                        InlineKeyboardButton("Approve", callback_data=f"upireview:approve:{message.from_user.id}"),
-                        InlineKeyboardButton("Decline", callback_data=f"upireview:decline:{message.from_user.id}"),
-                    ]]
-                ),
-            )
-        await message.reply("Your payment reference was sent for verification. Please wait for approval.")
 
 
 async def _pack_keyboard(subscriptions: SubscriptionService) -> InlineKeyboardMarkup:
@@ -288,20 +208,12 @@ async def _pack_keyboard(subscriptions: SubscriptionService) -> InlineKeyboardMa
     )
 
 
-def _method_keyboard(pack: dict, accounts: list[dict]) -> InlineKeyboardMarkup:
-    buttons = [[InlineKeyboardButton("Pay with Telegram Stars", callback_data=f"pay:{pack['id']}:stars")]]
-    if accounts:
-        buttons.append([InlineKeyboardButton("Pay with UPI", callback_data=f"pay:{pack['id']}:upi")])
-    buttons.append([InlineKeyboardButton("Back to plans", callback_data="plans:back")])
-    return InlineKeyboardMarkup(buttons)
-
-
-def _upi_keyboard(pack_id: str, accounts: list[dict]) -> InlineKeyboardMarkup:
+def _method_keyboard(pack: dict) -> InlineKeyboardMarkup:
     buttons = [
-        [InlineKeyboardButton(account["label"], callback_data=f"upi:{pack_id}:{account['id']}")]
-        for account in accounts
+        [InlineKeyboardButton("Pay with Telegram Stars", callback_data=f"pay:{pack['id']}:stars")],
+        [InlineKeyboardButton("Pay with UPI (FamGateway)", callback_data=f"fmg:pay:{pack['id']}")],
+        [InlineKeyboardButton("Back to plans", callback_data="plans:back")],
     ]
-    buttons.append([InlineKeyboardButton("Back to payment methods", callback_data=f"pack:{pack_id}")])
     return InlineKeyboardMarkup(buttons)
 
 
