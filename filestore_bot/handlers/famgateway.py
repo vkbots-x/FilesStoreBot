@@ -1,4 +1,3 @@
-
 """FamGateway UPI handlers for the main FilesStore bot."""
 
 from __future__ import annotations
@@ -28,7 +27,10 @@ def _amount(value) -> float | None:
 
 
 def register_famgateway_handlers(
-    app: Client, settings: Settings, subscriptions: SubscriptionService, famgateway: FamGatewayService
+    app: Client,
+    settings: Settings,
+    subscriptions: SubscriptionService,
+    famgateway: FamGatewayService,
 ) -> asyncio.Task:
     @app.on_callback_query(filters.regex(r"^fmg:pay:([a-z0-9_-]+)$"))
     async def create_payment_handler(_client: Client, query) -> None:
@@ -40,15 +42,28 @@ def register_famgateway_handlers(
             amount = float(pack["upi_amount"])
             if amount <= 0:
                 raise ValueError("UPI amount must be positive")
-            order = await famgateway.create_order(amount, query.from_user.id, query.from_user.first_name)
+            order = await famgateway.create_order(
+                amount, query.from_user.id, query.from_user.first_name
+            )
             await subscriptions.save_famgateway_pending(
                 query.from_user.id, pack["id"], order.order_id, order.payable_amount
             )
-            keyboard = InlineKeyboardMarkup([
-                [InlineKeyboardButton("Open web checkout", url=order.checkout_url)],
-                [InlineKeyboardButton("Check payment status", callback_data=f"fmg:status:{order.order_id}")],
-                [InlineKeyboardButton("Cancel", callback_data=f"fmg:cancel:{order.order_id}")],
-            ])
+            keyboard = InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton("Open web checkout", url=order.checkout_url)],
+                    [
+                        InlineKeyboardButton(
+                            "Check payment status",
+                            callback_data=f"fmg:status:{order.order_id}",
+                        )
+                    ],
+                    [
+                        InlineKeyboardButton(
+                            "Cancel", callback_data=f"fmg:cancel:{order.order_id}"
+                        )
+                    ],
+                ]
+            )
             caption = (
                 f"*UPI payment created*\n\nPlan: {pack['name']}\n"
                 f"Amount: ₹{order.payable_amount:.2f}\nOrder ID: `{order.order_id}`\n\n"
@@ -56,20 +71,32 @@ def register_famgateway_handlers(
             )
             await query.answer()
             photo = await query.message.reply_photo(
-                order.qr_url, caption=caption,  parse_mode=ParseMode.MARKDOWN, reply_markup=keyboard
+                order.qr_url,
+                caption=caption,
+                parse_mode=ParseMode.MARKDOWN,
+                reply_markup=keyboard,
             )
-            await subscriptions.set_famgateway_message(order.order_id, query.message.chat.id, photo.id)
+            await subscriptions.set_famgateway_message(
+                order.order_id, query.message.chat.id, photo.id
+            )
         except Exception:
             logger.exception("Could not create FamGateway order")
-            await query.answer("Could not create a UPI order. Please try again.", show_alert=True)
+            await query.answer(
+                "Could not create a UPI order. Please try again.", show_alert=True
+            )
 
     @app.on_callback_query(filters.regex(r"^fmg:status:([A-Za-z0-9_-]+)$"))
     async def status_handler(_client: Client, query) -> None:
         await query.answer("Checking payment...")
         try:
             settled = await _settle_order(
-                app, settings, query.from_user.id, query.matches[0].group(1),
-                subscriptions, famgateway, query.message,
+                app,
+                settings,
+                query.from_user.id,
+                query.matches[0].group(1),
+                subscriptions,
+                famgateway,
+                query.message,
             )
             if settled in {"pending", "processing"}:
                 await query.message.edit_caption(
@@ -87,7 +114,10 @@ def register_famgateway_handlers(
                     parse_mode=ParseMode.MARKDOWN,
                 )
         except Exception:
-            logger.exception("Manual FamGateway status check failed for order %s", query.matches[0].group(1))
+            logger.exception(
+                "Manual FamGateway status check failed for order %s",
+                query.matches[0].group(1),
+            )
             await query.message.edit_caption(
                 "I could not check this payment right now. Please try *Check payment status* again in a few seconds.",
                 parse_mode=ParseMode.MARKDOWN,
@@ -97,24 +127,44 @@ def register_famgateway_handlers(
     async def cancel_handler(_client: Client, query) -> None:
         await subscriptions.clear_famgateway_pending(query.matches[0].group(1))
         await query.answer("Payment cancelled.")
-        await query.message.edit_caption("Payment cancelled. Choose a plan again from the main menu.")
+        await query.message.edit_caption(
+            "Payment cancelled. Choose a plan again from the main menu."
+        )
 
     async def poll_pending_orders() -> None:
         while True:
             try:
                 await asyncio.sleep(3)
-                cursor = subscriptions._payments.find({
-                    "kind": "famgateway_upi", "status": {"$in": ["pending", "processing"]}
-                })
+                cursor = subscriptions._payments.find(
+                    {
+                        "kind": "famgateway_upi",
+                        "status": {"$in": ["pending", "processing"]},
+                    }
+                )
                 async for payment in cursor:
                     try:
-                        order_id = payment.get("order_id") or payment.get("fmg_order_id")
+                        order_id = payment.get("order_id") or payment.get(
+                            "fmg_order_id"
+                        )
                         if not order_id:
-                            logger.error("FamGateway pending payment has no order ID: %s", payment.get("_id"))
+                            logger.error(
+                                "FamGateway pending payment has no order ID: %s",
+                                payment.get("_id"),
+                            )
                             continue
-                        await _settle_order(app, settings, payment["user_id"], order_id, subscriptions, famgateway)
+                        await _settle_order(
+                            app,
+                            settings,
+                            payment["user_id"],
+                            order_id,
+                            subscriptions,
+                            famgateway,
+                        )
                     except Exception:
-                        logger.exception("Could not poll FamGateway order %s", payment.get("order_id"))
+                        logger.exception(
+                            "Could not poll FamGateway order %s",
+                            payment.get("order_id"),
+                        )
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -123,31 +173,44 @@ def register_famgateway_handlers(
     return asyncio.create_task(poll_pending_orders())
 
 
-async def _settle_order(client, settings, user_id, order_id, subscriptions, famgateway, payment_message=None) -> str:
+async def _settle_order(
+    client, settings, user_id, order_id, subscriptions, famgateway, payment_message=None
+) -> str:
     pending = await subscriptions.get_famgateway_pending(order_id)
     if not pending or pending["user_id"] != user_id:
         return "missing"
     status = await famgateway.get_status(order_id)
     if status.is_paid:
-        if pending.get("status") == "processing" and not await subscriptions.is_famgateway_settled(order_id):
+        if pending.get(
+            "status"
+        ) == "processing" and not await subscriptions.is_famgateway_settled(order_id):
             return "processing"
         pack = await subscriptions.get_pack(pending["pack_id"])
         paid_amount = _amount(status.amount)
         expected_amount = _amount(pending.get("amount"))
         if not pack or expected_amount is None:
-            logger.error("Paid FamGateway order has invalid stored amount: %s", order_id)
+            logger.error(
+                "Paid FamGateway order has invalid stored amount: %s", order_id
+            )
             return "error"
         if paid_amount is not None and paid_amount + 0.01 < expected_amount:
             logger.error("Paid FamGateway order has invalid amount: %s", order_id)
             return "error"
         if paid_amount is None:
-            logger.info("FamGateway marked %s paid without a numeric status amount; using stored order amount", order_id)
+            logger.info(
+                "FamGateway marked %s paid without a numeric status amount; using stored order amount",
+                order_id,
+            )
         if pending.get("status") == "pending":
-            claimed = await subscriptions.claim_famgateway_pending(pending["_id"], user_id)
+            claimed = await subscriptions.claim_famgateway_pending(
+                pending["_id"], user_id
+            )
             if not claimed:
                 return "processing"
         try:
-            expiry = await subscriptions.activate(user_id, "famgateway_upi", pack["days"], f"fmg:{order_id}")
+            expiry = await subscriptions.activate(
+                user_id, "famgateway_upi", pack["days"], f"fmg:{order_id}"
+            )
         except Exception:
             await subscriptions.release_famgateway_pending(pending["_id"])
             raise
@@ -166,14 +229,23 @@ async def _settle_order(client, settings, user_id, order_id, subscriptions, famg
             user_id,
             f"Payment verified automatically.\nUTR: `{status.utr or 'N/A'}`\n"
             f"Your subscription is active until {expiry:%Y-%m-%d %H:%M} UTC.",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("Open FilesStore", url=f"https://t.me/{settings.bot_username}")]
-            ]),
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [
+                        InlineKeyboardButton(
+                            "Open FilesStore and Retry",
+                            url=f"https://t.me/{settings.bot_username}",
+                        )
+                    ]
+                ]
+            ),
         )
         return "paid"
     if status.is_expired:
         await subscriptions.clear_famgateway_pending(order_id)
         if payment_message:
-            await payment_message.edit_caption("This UPI payment order expired. Please create a new order.")
+            await payment_message.edit_caption(
+                "This UPI payment order expired. Please create a new order."
+            )
         return "expired"
     return "pending"
