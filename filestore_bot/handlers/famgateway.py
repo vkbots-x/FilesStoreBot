@@ -17,6 +17,16 @@ from ..services.subscriptions import SubscriptionService
 logger = logging.getLogger(__name__)
 
 
+def _amount(value) -> float | None:
+    if value is None:
+        return None
+    try:
+        parsed = float(str(value).replace(",", "").replace("₹", "").strip())
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
 def register_famgateway_handlers(
     app: Client, settings: Settings, subscriptions: SubscriptionService, famgateway: FamGatewayService
 ) -> asyncio.Task:
@@ -122,15 +132,16 @@ async def _settle_order(client, settings, user_id, order_id, subscriptions, famg
         if pending.get("status") == "processing" and not await subscriptions.is_famgateway_settled(order_id):
             return "processing"
         pack = await subscriptions.get_pack(pending["pack_id"])
-        try:
-            paid_amount = float(status.amount)
-            expected_amount = float(pending["amount"])
-        except (TypeError, ValueError):
-            logger.exception("Invalid amount in paid FamGateway status for %s", order_id)
+        paid_amount = _amount(status.amount)
+        expected_amount = _amount(pending.get("amount"))
+        if not pack or expected_amount is None:
+            logger.error("Paid FamGateway order has invalid stored amount: %s", order_id)
             return "error"
-        if not pack or paid_amount < expected_amount:
+        if paid_amount is not None and paid_amount + 0.01 < expected_amount:
             logger.error("Paid FamGateway order has invalid amount: %s", order_id)
             return "error"
+        if paid_amount is None:
+            logger.info("FamGateway marked %s paid without a numeric status amount; using stored order amount", order_id)
         if pending.get("status") == "pending":
             claimed = await subscriptions.claim_famgateway_pending(pending["_id"], user_id)
             if not claimed:

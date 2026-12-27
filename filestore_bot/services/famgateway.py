@@ -26,7 +26,7 @@ class FamGatewayStatus:
 
     status: str
     order_id: str
-    amount: str
+    amount: str | None
     transaction_id: str | None = None
     utr: str | None = None
     sender_name: str | None = None
@@ -79,7 +79,7 @@ class FamGatewayService:
         return FamGatewayStatus(
             status=state,
             order_id=str(getattr(status, "order_id", order_id)),
-            amount=str(getattr(status, "amount", "0")),
+            amount=getattr(status, "amount", None),
             transaction_id=getattr(status, "transaction_id", None),
             utr=getattr(status, "utr", None),
             sender_name=getattr(status, "sender_name", None),
