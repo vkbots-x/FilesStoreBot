@@ -61,9 +61,19 @@ def register_famgateway_handlers(
                 app, settings, query.from_user.id, query.matches[0].group(1),
                 subscriptions, famgateway, query.message,
             )
-            if not settled:
+            if settled in {"pending", "processing"}:
                 await query.message.edit_caption(
-                    "Payment is still pending. Complete the UPI payment and tap *Check payment status* again.",
+                    "Payment is still pending or being finalized. Please check again in a few seconds.",
+                    parse_mode=ParseMode.MARKDOWN,
+                )
+            elif settled == "missing":
+                await query.message.edit_caption(
+                    "This payment order is no longer pending. Check your subscription or create a new order.",
+                    parse_mode=ParseMode.MARKDOWN,
+                )
+            elif settled == "error":
+                await query.message.edit_caption(
+                    "FamGateway reported a paid order, but the amount could not be verified. Please contact support.",
                     parse_mode=ParseMode.MARKDOWN,
                 )
         except Exception:
@@ -83,10 +93,16 @@ def register_famgateway_handlers(
         while True:
             try:
                 await asyncio.sleep(3)
-                cursor = subscriptions._payments.find({"kind": "famgateway_upi", "status": "pending"})
+                cursor = subscriptions._payments.find({
+                    "kind": "famgateway_upi", "status": {"$in": ["pending", "processing"]}
+                })
                 async for payment in cursor:
                     try:
-                        await _settle_order(app, settings, payment["user_id"], payment["order_id"], subscriptions, famgateway)
+                        order_id = payment.get("order_id") or payment.get("fmg_order_id")
+                        if not order_id:
+                            logger.error("FamGateway pending payment has no order ID: %s", payment.get("_id"))
+                            continue
+                        await _settle_order(app, settings, payment["user_id"], order_id, subscriptions, famgateway)
                     except Exception:
                         logger.exception("Could not poll FamGateway order %s", payment.get("order_id"))
             except asyncio.CancelledError:
@@ -97,17 +113,33 @@ def register_famgateway_handlers(
     return asyncio.create_task(poll_pending_orders())
 
 
-async def _settle_order(client, settings, user_id, order_id, subscriptions, famgateway, payment_message=None) -> bool:
+async def _settle_order(client, settings, user_id, order_id, subscriptions, famgateway, payment_message=None) -> str:
     pending = await subscriptions.get_famgateway_pending(order_id)
     if not pending or pending["user_id"] != user_id:
-        return False
+        return "missing"
     status = await famgateway.get_status(order_id)
     if status.is_paid:
+        if pending.get("status") == "processing" and not await subscriptions.is_famgateway_settled(order_id):
+            return "processing"
         pack = await subscriptions.get_pack(pending["pack_id"])
-        if not pack or float(status.amount) < float(pending["amount"]):
+        try:
+            paid_amount = float(status.amount)
+            expected_amount = float(pending["amount"])
+        except (TypeError, ValueError):
+            logger.exception("Invalid amount in paid FamGateway status for %s", order_id)
+            return "error"
+        if not pack or paid_amount < expected_amount:
             logger.error("Paid FamGateway order has invalid amount: %s", order_id)
-            return False
-        expiry = await subscriptions.activate(user_id, "famgateway_upi", pack["days"], f"fmg:{order_id}")
+            return "error"
+        if pending.get("status") == "pending":
+            claimed = await subscriptions.claim_famgateway_pending(pending["_id"], user_id)
+            if not claimed:
+                return "processing"
+        try:
+            expiry = await subscriptions.activate(user_id, "famgateway_upi", pack["days"], f"fmg:{order_id}")
+        except Exception:
+            await subscriptions.release_famgateway_pending(pending["_id"])
+            raise
         await subscriptions.clear_famgateway_pending(order_id)
         if payment_message:
             try:
@@ -127,10 +159,10 @@ async def _settle_order(client, settings, user_id, order_id, subscriptions, famg
                 [InlineKeyboardButton("Open FilesStore", url=f"https://t.me/{settings.bot_username}")]
             ]),
         )
-        return True
+        return "paid"
     if status.is_expired:
         await subscriptions.clear_famgateway_pending(order_id)
         if payment_message:
             await payment_message.edit_caption("This UPI payment order expired. Please create a new order.")
-        return True
-    return False
+        return "expired"
+    return "pending"

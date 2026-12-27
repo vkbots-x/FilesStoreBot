@@ -247,9 +247,13 @@ class SubscriptionService:
         user = await self._get_subscription(user_id)
         # FamGateway pending rows may use the legacy charge-id-shaped key. Only
         # a non-pending payment record means this charge was already settled.
-        if charge_id and await self._payments.find_one(
-            {"_id": charge_id, "kind": {"$ne": "famgateway_upi"}}
-        ):
+        if charge_id and await self._payments.find_one({
+            "_id": charge_id,
+            "$or": [
+                {"kind": "telegram_stars"},
+                {"kind": "famgateway_upi", "status": "settled"},
+            ],
+        }):
             return _as_utc(user.get("subscription_until")) if user else now
 
         current = _as_utc(user.get("subscription_until")) if user else None
@@ -267,7 +271,12 @@ class SubscriptionService:
         if charge_id:
             await self._payments.update_one(
                 {"_id": charge_id},
-                {"$set": {"user_id": user_id, "kind": "telegram_stars", "created_at": now}},
+                {"$set": {
+                    "user_id": user_id,
+                    "kind": "telegram_stars" if method == "telegram_stars" else "famgateway_upi",
+                    "status": "settled",
+                    "created_at": now,
+                }},
                 upsert=True,
             )
         return expiry
@@ -304,20 +313,53 @@ class SubscriptionService:
 
     async def get_famgateway_pending(self, order_id: str) -> dict | None:
         return await self._payments.find_one({
-            "_id": {"$in": [f"fmg_pending:{order_id}", f"fmg:{order_id}"]},
             "kind": "famgateway_upi",
-            "status": "pending",
+            "status": {"$in": ["pending", "processing"]},
+            "$or": [
+                {"_id": {"$in": [f"fmg_pending:{order_id}", f"fmg:{order_id}"]}},
+                {"order_id": order_id},
+                {"fmg_order_id": order_id},
+            ],
         })
+
+    async def claim_famgateway_pending(self, payment_id, user_id: int) -> bool:
+        result = await self._payments.update_one(
+            {"_id": payment_id, "user_id": user_id, "kind": "famgateway_upi", "status": "pending"},
+            {"$set": {"status": "processing"}},
+        )
+        return result.modified_count == 1
+
+    async def release_famgateway_pending(self, payment_id) -> None:
+        await self._payments.update_one(
+            {"_id": payment_id, "kind": "famgateway_upi", "status": "processing"},
+            {"$set": {"status": "pending"}},
+        )
+
+    async def is_famgateway_settled(self, order_id: str) -> bool:
+        return bool(await self._payments.find_one({
+            "_id": f"fmg:{order_id}",
+            "kind": "famgateway_upi",
+            "status": "settled",
+        }, {"_id": 1}))
 
     async def clear_famgateway_pending(self, order_id: str) -> None:
         await self._payments.delete_many({
-            "_id": {"$in": [f"fmg_pending:{order_id}", f"fmg:{order_id}"]},
             "kind": "famgateway_upi",
+            "status": {"$in": ["pending", "processing"]},
+            "$or": [
+                {"_id": {"$in": [f"fmg_pending:{order_id}", f"fmg:{order_id}"]}},
+                {"order_id": order_id},
+                {"fmg_order_id": order_id},
+            ],
         })
 
     async def set_famgateway_message(self, order_id: str, chat_id: int, message_id: int) -> None:
         await self._payments.update_one(
-            {"_id": {"$in": [f"fmg_pending:{order_id}", f"fmg:{order_id}"]}},
+            {"kind": "famgateway_upi", "$or": [
+                {"_id": {"$in": [f"fmg_pending:{order_id}", f"fmg:{order_id}"]}},
+                {"order_id": order_id},
+                {"fmg_order_id": order_id},
+            ]},
             {"$set": {"chat_id": chat_id, "message_id": message_id}},
         )
 

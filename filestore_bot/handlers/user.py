@@ -275,7 +275,7 @@ def _help_payments(settings: Settings) -> str:
         "Plans & payment\n\n"
         "After your free allowance is used, choose a subscription plan.\n\n"
         "Telegram Stars: instant activation after Telegram confirms payment.\n"
-        "UPI: send the amount, submit the UTR, and wait for admin verification.\n\n"
+        "UPI: FamGateway shows a QR/web checkout and activates the plan automatically after payment.\n\n"
         "Your active plan extends from its current expiry date when you renew."
     )
 
@@ -285,7 +285,7 @@ def _help_commands() -> str:
         "User commands\n\n"
         "/start - Open a file link or show the welcome menu\n"
         "/help - Open this guided help\n"
-        "/upi PACK_ID ACCOUNT_ID UTR - Submit a UPI payment reference\n\n"
+        "UPI payments are started from Plans & payment; no UTR command is required.\n\n"
         "Tip: use the buttons in the bot messages whenever possible. They keep your plan and payment details selected correctly."
     )
 
