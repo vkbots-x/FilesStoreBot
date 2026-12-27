@@ -45,7 +45,7 @@ def register_famgateway_handlers(
             )
             await query.answer()
             photo = await query.message.reply_photo(
-                order.qr_url, caption=caption, parse_mode="Markdown", reply_markup=keyboard
+                order.qr_url, caption=caption, parse_mode="markdown", reply_markup=keyboard
             )
             await subscriptions.set_famgateway_message(order.order_id, query.message.chat.id, photo.id)
         except Exception:
