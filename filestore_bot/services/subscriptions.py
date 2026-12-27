@@ -245,7 +245,11 @@ class SubscriptionService:
     ) -> datetime:
         now = _utc_now()
         user = await self._get_subscription(user_id)
-        if charge_id and await self._payments.find_one({"_id": charge_id}):
+        # FamGateway pending rows may use the legacy charge-id-shaped key. Only
+        # a non-pending payment record means this charge was already settled.
+        if charge_id and await self._payments.find_one(
+            {"_id": charge_id, "kind": {"$ne": "famgateway_upi"}}
+        ):
             return _as_utc(user.get("subscription_until")) if user else now
 
         current = _as_utc(user.get("subscription_until")) if user else None
@@ -292,23 +296,28 @@ class SubscriptionService:
 
     async def save_famgateway_pending(self, user_id: int, pack_id: str, order_id: str, amount: float) -> None:
         await self._payments.update_one(
-            {"_id": f"fmg:{order_id}"},
+            {"_id": f"fmg_pending:{order_id}"},
             {"$set": {"user_id": user_id, "kind": "famgateway_upi", "status": "pending",
                       "pack_id": pack_id, "order_id": order_id, "amount": amount}},
             upsert=True,
         )
 
     async def get_famgateway_pending(self, order_id: str) -> dict | None:
-        return await self._payments.find_one(
-            {"_id": f"fmg:{order_id}", "kind": "famgateway_upi", "status": "pending"}
-        )
+        return await self._payments.find_one({
+            "_id": {"$in": [f"fmg_pending:{order_id}", f"fmg:{order_id}"]},
+            "kind": "famgateway_upi",
+            "status": "pending",
+        })
 
     async def clear_famgateway_pending(self, order_id: str) -> None:
-        await self._payments.delete_one({"_id": f"fmg:{order_id}"})
+        await self._payments.delete_many({
+            "_id": {"$in": [f"fmg_pending:{order_id}", f"fmg:{order_id}"]},
+            "kind": "famgateway_upi",
+        })
 
     async def set_famgateway_message(self, order_id: str, chat_id: int, message_id: int) -> None:
         await self._payments.update_one(
-            {"_id": f"fmg:{order_id}"},
+            {"_id": {"$in": [f"fmg_pending:{order_id}", f"fmg:{order_id}"]}},
             {"$set": {"chat_id": chat_id, "message_id": message_id}},
         )
 

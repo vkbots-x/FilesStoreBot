@@ -69,7 +69,13 @@ class FamGatewayService:
     async def get_status(self, order_id: str) -> FamGatewayStatus:
         """Poll public checkout status for an order (no API key needed)."""
         status = await asyncio.to_thread(self._client.get_status, order_id)
-        state = "success" if status.is_paid else "expired" if status.is_expired else "pending"
+        state = str(getattr(status, "status", "")).lower()
+        if status.is_paid:
+            state = "success"
+        elif status.is_expired:
+            state = "expired"
+        elif state not in {"success", "paid", "completed", "expired", "cancelled"}:
+            state = "pending"
         return FamGatewayStatus(
             status=state,
             order_id=str(getattr(status, "order_id", order_id)),

@@ -56,7 +56,22 @@ def register_famgateway_handlers(
     @app.on_callback_query(filters.regex(r"^fmg:status:([A-Za-z0-9_-]+)$"))
     async def status_handler(_client: Client, query) -> None:
         await query.answer("Checking payment...")
-        await _settle_order(app, settings, query.from_user.id, query.matches[0].group(1), subscriptions, famgateway, query.message)
+        try:
+            settled = await _settle_order(
+                app, settings, query.from_user.id, query.matches[0].group(1),
+                subscriptions, famgateway, query.message,
+            )
+            if not settled:
+                await query.message.edit_caption(
+                    "Payment is still pending. Complete the UPI payment and tap *Check payment status* again.",
+                    parse_mode=ParseMode.MARKDOWN,
+                )
+        except Exception:
+            logger.exception("Manual FamGateway status check failed for order %s", query.matches[0].group(1))
+            await query.message.edit_caption(
+                "I could not check this payment right now. Please try *Check payment status* again in a few seconds.",
+                parse_mode=ParseMode.MARKDOWN,
+            )
 
     @app.on_callback_query(filters.regex(r"^fmg:cancel:([A-Za-z0-9_-]+)$"))
     async def cancel_handler(_client: Client, query) -> None:
